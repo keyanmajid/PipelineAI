@@ -1,0 +1,39 @@
+
+# =====================================
+# PIPELINEAI - BACKEND DEPENDENCIES
+# =====================================
+
+# API
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+
+# Machine Learning
+torch
+torchvision
+transformers
+timm
+safetensors
+
+# Image Processing
+Pillow
+opencv-python-headless
+numpy
+scipy
+scikit-image
+
+# Explainable AI
+grad-cam
+
+# PDF Report Generation
+reportlab
+
+# Data Processing
+pandas
+matplotlib
+
+# Utilities
+python-dotenv
+requests
+tqdm

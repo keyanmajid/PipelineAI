@@ -1,0 +1,87 @@
+
+# =====================================
+# PYTHON ENVIRONMENT
+# =====================================
+.venv/
+venv/
+env/
+ENV/
+
+# =====================================
+# PYTHON CACHE
+# =====================================
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# =====================================
+# ENVIRONMENT VARIABLES / SECRETS
+# =====================================
+.env
+.env.*
+!.env.example
+
+# =====================================
+# MODEL CHECKPOINTS AND WEIGHTS
+# =====================================
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.h5
+*.keras
+checkpoints/
+model_checkpoints/
+models/
+
+# =====================================
+# DATASETS AND PROCESSED DATA
+# =====================================
+datasets/
+radiographs/
+dataset/
+data/raw/
+data/processed/
+*.npz
+*.npy
+
+# =====================================
+# GENERATED OUTPUTS
+# =====================================
+outputs/
+uploads/
+temp/
+tmp/
+*.log
+
+# =====================================
+# GENERATED REPORTS
+# =====================================
+*.pdf
+
+# =====================================
+# IDE AND EDITOR
+# =====================================
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# =====================================
+# OPERATING SYSTEM
+# =====================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# =====================================
+# NODE.JS (IF FRONTEND HAS ITS OWN NODE PROJECT)
+# =====================================
+node_modules/
+dist/
+build/
+.npm/
