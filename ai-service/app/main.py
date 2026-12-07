@@ -1,13 +1,15 @@
+import spaces
 
 from pathlib import Path
-
 from gradio import Server
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.routers.report_routes import router as report_router
 from app.routers.model_routes import router as model_router
+from app.services import model_service
 
+model_service.load_model()
 
 # ============================================================
 # PATHS
@@ -37,7 +39,7 @@ app = Server(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "https://YOUR-NETLIFY-SITE.netlify.app",
+        "https://piplineai123.netlify.app",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ],
@@ -96,3 +98,10 @@ def health():
         "status": "healthy",
         "application": "PipelineAI",
     }
+demo = app
+if __name__ == "__main__":
+    demo.launch(
+        server_name="0.0.0.0",
+        server_port=7860,
+        show_error=True,
+    )

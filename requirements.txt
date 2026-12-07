@@ -1,8 +1,4 @@
 
-# =====================================
-# PIPELINEAI - BACKEND DEPENDENCIES
-# =====================================
-
 # API
 fastapi
 uvicorn[standard]
