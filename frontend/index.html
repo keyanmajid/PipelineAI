@@ -59,6 +59,9 @@
     .report-form input { width: 100%; padding: 9px; border: 1px solid #d0d5dd; border-radius: 5px; font-size: 13px; font-family: inherit; }
     .report-form input.invalid { border-color: #b42318; background: #fef3f2; }
     pre.json { background: #17191d; color: #e6e8eb; padding: 14px; border-radius: 6px; overflow: auto; font-size: 12px; max-height: 360px; }
+    /* loading spinner shown next to the status text while the backend works */
+    .spinner { display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border: 2px solid #d0d5dd; border-top-color: #a92532; border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
     @media (max-width: 760px) {
       .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .bar-row { grid-template-columns: 115px 1fr 45px; }
@@ -263,9 +266,14 @@
   </div>
 </div>
 
-<script>
+<!-- type="module" is required for the ES-module Gradio client import. Every handler below is attached
+     with addEventListener (no inline onclick attributes), so nothing depends on global functions. -->
+<script type="module">
+  import { Client, handle_file } from "https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js";
+
   const API_ORIGIN = "https://keyanmajid-pipelineai.hf.space";
-  const API_URL = `${API_ORIGIN}/api/v1/model/analyze`;
+  // Gradio endpoint (the Gradio function is named `analyze`), called through @gradio/client.
+  const GRADIO_ENDPOINT = "/analyze";
   // Folder URL where FastAPI serves the "outputs" directory.
   const ARTIFACT_BASE_URL = `${API_ORIGIN}/outputs/`;
   // report_routes.py: router prefix "/reports" + "/generate/{inspection_id}" (mounted under /api/v1)
@@ -281,6 +289,7 @@
   const ctx = canvas.getContext("2d");
   let selectedImageUrl = null;
   let lastResult = null;
+  let gradioClientPromise = null;
 
   fileInput.addEventListener("change", () => {
     const file = fileInput.files[0];
@@ -323,6 +332,39 @@
   }
   function fieldValue(id) {
     return document.getElementById(id).value.trim() || null;
+  }
+
+  // Shows a status line with an animated spinner (used while the backend is working).
+  function setBusyStatus(box, message) {
+    box.className = "muted";
+    box.replaceChildren(el("span", undefined, "spinner"), document.createTextNode(message));
+  }
+
+  // Turns whatever was thrown (Error, Gradio status object, string) into readable text.
+  function errorText(error) {
+    if (!error) return "Unknown error.";
+    if (typeof error === "string") return error;
+    if (error.message) return error.message;
+    try { return JSON.stringify(error, null, 2); } catch { return String(error); }
+  }
+
+  // Builds a browser URL for an artifact path returned by the backend. Nested folders are preserved:
+  //   "/outputs/abc/overlay.png"      -> https://<space>/outputs/abc/overlay.png
+  //   "/app/outputs/abc/overlay.png"  -> https://<space>/outputs/abc/overlay.png  (server path prefix stripped)
+  //   "overlay.png"                   -> https://<space>/outputs/overlay.png
+  //   "https://..."                   -> used unchanged
+  function artifactUrl(path) {
+    const raw = String(path ?? "").trim().replace(/\\/g, "/");
+    if (!raw) return ARTIFACT_BASE_URL;
+    if (/^https?:\/\//i.test(raw)) return raw;
+    const encode = rel => rel.split("/").filter(Boolean).map(encodeURIComponent).join("/");
+    const marker = raw.indexOf("outputs/");
+    if (marker !== -1) return ARTIFACT_BASE_URL + encode(raw.slice(marker + "outputs/".length));
+    if (raw.startsWith("/")) return API_ORIGIN + "/" + encode(raw);
+    return ARTIFACT_BASE_URL + encode(raw);
+  }
+  function artifactFileName(path) {
+    return String(path ?? "").split(/[\\/]/).filter(Boolean).pop() || "file";
   }
 
   // ---------- existing renderers ----------
@@ -487,11 +529,11 @@
     const panel = document.getElementById("artifactsPanel");
     panel.classList.toggle("hidden", entries.length === 0);
     document.getElementById("artifactNote").textContent = entries.length
-      ? `Files are loaded from ${ARTIFACT_BASE_URL}. If images do not appear, make sure FastAPI serves the outputs folder.`
+      ? `Files are loaded from ${ARTIFACT_BASE_URL}. If images do not appear, make sure the backend serves the outputs folder.`
       : "";
     entries.forEach(([name, path]) => {
-      const fileName = String(path).split(/[\\/]/).pop();
-      const url = ARTIFACT_BASE_URL + encodeURIComponent(fileName);
+      const fileName = artifactFileName(path);
+      const url = artifactUrl(path);
       const wrap = el("div");
       wrap.appendChild(el("h3", name.replaceAll("_", " ")));
       if (/\.(png|jpe?g|webp)$/i.test(fileName)) {
@@ -499,6 +541,10 @@
         img.src = url;
         img.alt = name;
         img.loading = "lazy";
+        img.onerror = () => {
+          const msg = el("p", `Could not load this image from ${url}`, "muted");
+          img.replaceWith(msg);
+        };
         wrap.appendChild(img);
         wrap.appendChild(el("br"));
       }
@@ -664,10 +710,9 @@
     const warnings = [data.measurement_warning, ...(data.warnings || [])].filter(Boolean)
       .map(w => `<li>${esc(w)}</li>`).join("");
 
-    const overlayName = data.artifacts && data.artifacts.inspection_overlay
-      ? String(data.artifacts.inspection_overlay).split(/[\\/]/).pop() : null;
-    const overlayHtml = overlayName
-      ? `<h2>Grad-CAM inspection overlay</h2><img src="${esc(ARTIFACT_BASE_URL + encodeURIComponent(overlayName))}" alt="Inspection overlay" style="max-width:100%">`
+    const overlayPath = data.artifacts && data.artifacts.inspection_overlay ? data.artifacts.inspection_overlay : null;
+    const overlayHtml = overlayPath
+      ? `<h2>Grad-CAM inspection overlay</h2><img src="${esc(artifactUrl(overlayPath))}" alt="Inspection overlay" style="max-width:100%">`
       : "";
 
     return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
@@ -751,8 +796,7 @@ ${overlayHtml}
     );
 
     btn.disabled = true;
-    statusBox.className = "muted";
-    statusBox.textContent = "Generating PDF report...";
+    setBusyStatus(statusBox, "Generating PDF report...");
     try {
       const inspectionId = lastResult.inspection_id || lastResult.id;
       if (!inspectionId) {
@@ -763,11 +807,16 @@ ${overlayHtml}
       }
 
       // 1) Ask the backend to build the PDF.
-      const response = await fetch(`${REPORT_URL}/${encodeURIComponent(inspectionId)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(metadata),
-      });
+      let response;
+      try {
+        response = await fetch(`${REPORT_URL}/${encodeURIComponent(inspectionId)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(metadata),
+        });
+      } catch (networkError) {
+        throw new Error(`Could not reach the report service at ${API_ORIGIN}. The Space may be asleep or restarting, or the browser blocked the request (CORS). Open the browser console for details.`);
+      }
       if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
       const json = await response.json();
       if (!json.download_url) {
@@ -775,7 +824,8 @@ ${overlayHtml}
       }
 
       // 2) Fetch the PDF as a blob so the download works cross-origin.
-      const pdfResponse = await fetch(API_ORIGIN + json.download_url);
+      const downloadUrl = /^https?:\/\//i.test(json.download_url) ? json.download_url : API_ORIGIN + json.download_url;
+      const pdfResponse = await fetch(downloadUrl);
       if (!pdfResponse.ok) throw new Error(`PDF download failed: ${pdfResponse.status} ${await pdfResponse.text()}`);
       const blobUrl = URL.createObjectURL(await pdfResponse.blob());
 
@@ -791,7 +841,7 @@ ${overlayHtml}
       statusBox.textContent = `PDF report generated (${json.report_id}).`;
     } catch (error) {
       statusBox.className = "error";
-      statusBox.textContent = "Report generation failed. " + error.message;
+      statusBox.textContent = "Report generation failed. " + errorText(error);
     } finally {
       btn.disabled = false;
     }
@@ -823,33 +873,93 @@ ${overlayHtml}
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
+  // ---------- Gradio connection ----------
+  // One shared client; if connecting fails, the cached promise is dropped so the next click retries.
+  function getGradioClient() {
+    if (!gradioClientPromise) {
+      gradioClientPromise = Client.connect(API_ORIGIN).catch(err => {
+        gradioClientPromise = null;
+        throw err;
+      });
+    }
+    return gradioClientPromise;
+  }
+
+  // The Gradio client resolves with { data: [...] }, one entry per output component of `analyze`.
+  // This looks through those entries (parsing JSON strings if needed) for the object that holds the
+  // inspection result, i.e. the one with the keys this dashboard already reads (defects / prediction / summary).
+  function extractAnalysis(outputs) {
+    const items = Array.isArray(outputs) ? outputs : [outputs];
+    for (let item of items) {
+      if (typeof item === "string") {
+        try { item = JSON.parse(item); } catch { continue; }
+      }
+      if (item && typeof item === "object" && !Array.isArray(item) &&
+          ("defects" in item || "prediction" in item || "summary" in item)) {
+        return item;
+      }
+    }
+    return null;
+  }
+
   // ---------- analyze ----------
   analyzeButton.addEventListener("click", async () => {
     const file = fileInput.files[0];
     if (!file) return;
-    const formData = new FormData();
-    formData.append("file", file);
     analyzeButton.disabled = true;
-    statusBox.className = "muted";
-    statusBox.textContent = "Analyzing image. Please wait...";
+    setBusyStatus(statusBox, "Connecting to the inspection backend (a sleeping Space can take a minute to wake up)...");
     output.classList.add("hidden");
 
     try {
-      const response = await fetch(API_URL, { method: "POST", body: formData });
-      const text = await response.text();
-      let data;
-      try { data = JSON.parse(text); } catch { data = text; }
-      if (!response.ok) {
-        throw new Error(typeof data === "object" ? JSON.stringify(data, null, 2) : data);
+      let client;
+      try {
+        client = await getGradioClient();
+      } catch (connectError) {
+        throw new Error(
+          `Could not connect to the backend at ${API_ORIGIN}.\n` +
+          `The Hugging Face Space may be sleeping, building or restarting — open ${API_ORIGIN}/health or the Space page, wait until it is running, then try again.\n` +
+          `Details: ${errorText(connectError)}`
+        );
       }
-      if (!data || typeof data !== "object") throw new Error("The API returned an unexpected response.");
+
+      setBusyStatus(statusBox, "Uploading image and analyzing. Please wait...");
+      const job = client.submit(GRADIO_ENDPOINT, [handle_file(file)]);
+
+      let outputs = null;
+      for await (const message of job) {
+        if (message.type === "status") {
+          if (message.stage === "error") {
+            throw new Error(message.message || "The backend reported an error while analyzing the image.");
+          }
+          if (message.stage === "pending" && message.position !== undefined && message.position !== null) {
+            setBusyStatus(statusBox, `Waiting in queue (position ${Number(message.position) + 1})...`);
+          } else if (message.stage === "generating" || message.stage === "pending") {
+            setBusyStatus(statusBox, "Analyzing image. Please wait...");
+          }
+        } else if (message.type === "data") {
+          outputs = message.data;
+        }
+      }
+
+      if (outputs === null) throw new Error("The backend finished without returning any data.");
+
+      const data = extractAnalysis(outputs);
+      if (!data) {
+        console.error("Unrecognised Gradio response:", outputs);
+        throw new Error(
+          "The backend responded, but no inspection result object was found in its output " +
+          "(expected an object with fields like prediction / defects / summary). " +
+          "Response preview: " + JSON.stringify(outputs).slice(0, 400)
+        );
+      }
+
       renderResult(data);
       statusBox.className = "success";
       statusBox.textContent = "Analysis completed successfully.";
     } catch (error) {
+      console.error("Analysis failed:", error);
       statusBox.className = "error";
-      statusBox.textContent = "Analysis failed. " + error.message +
-        " Check that FastAPI is running at " + API_ORIGIN + ".";
+      statusBox.textContent = "Analysis failed. " + errorText(error);
     } finally {
       analyzeButton.disabled = false;
     }
