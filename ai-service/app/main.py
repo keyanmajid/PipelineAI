@@ -133,7 +133,7 @@ def run_gpu_inspection(image_path: str):
     concurrency_limit=1,
 )
 @spaces.GPU(duration=120)
-def analyze_image(image_file: FileData):
+def analyze_image(image_file: FileData) -> dict:
 
     logger.info("Received image analysis request.")
 
