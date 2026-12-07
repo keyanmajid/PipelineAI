@@ -902,68 +902,62 @@ ${overlayHtml}
     return null;
   }
 
-  // ---------- analyze ----------
-  analyzeButton.addEventListener("click", async () => {
-    const file = fileInput.files[0];
-    if (!file) return;
-    analyzeButton.disabled = true;
-    setBusyStatus(statusBox, "Connecting to the inspection backend (a sleeping Space can take a minute to wake up)...");
-    output.classList.add("hidden");
+ 
+// ---------- analyze ----------
+analyzeButton.addEventListener("click", async () => {
+  const file = fileInput.files[0];
+  if (!file) return;
 
-    try {
-      let client;
-      try {
-        client = await getGradioClient();
-      } catch (connectError) {
-        throw new Error(
-          `Could not connect to the backend at ${API_ORIGIN}.\n` +
-          `The Hugging Face Space may be sleeping, building or restarting — open ${API_ORIGIN}/health or the Space page, wait until it is running, then try again.\n` +
-          `Details: ${errorText(connectError)}`
-        );
+  analyzeButton.disabled = true;
+  setBusyStatus(
+    statusBox,
+    "Connecting to the inspection backend..."
+  );
+  output.classList.add("hidden");
+
+  try {
+    const client = await getGradioClient();
+
+    setBusyStatus(
+      statusBox,
+      "Uploading image and analyzing. Please wait..."
+    );
+
+    const response = await client.predict(
+      "/analyze",
+      {
+        image_file: handle_file(file)
       }
+    );
 
-      setBusyStatus(statusBox, "Uploading image and analyzing. Please wait...");
-      const job = client.submit(GRADIO_ENDPOINT, [handle_file(file)]);
+    console.log("Complete Gradio response:", response);
+    console.log("Gradio response data:", response.data);
 
-      let outputs = null;
-      for await (const message of job) {
-        if (message.type === "status") {
-          if (message.stage === "error") {
-            throw new Error(message.message || "The backend reported an error while analyzing the image.");
-          }
-          if (message.stage === "pending" && message.position !== undefined && message.position !== null) {
-            setBusyStatus(statusBox, `Waiting in queue (position ${Number(message.position) + 1})...`);
-          } else if (message.stage === "generating" || message.stage === "pending") {
-            setBusyStatus(statusBox, "Analyzing image. Please wait...");
-          }
-        } else if (message.type === "data") {
-          outputs = message.data;
-        }
-      }
+    const data = extractAnalysis(response.data);
 
-      if (outputs === null) throw new Error("The backend finished without returning any data.");
-
-      const data = extractAnalysis(outputs);
-      if (!data) {
-        console.error("Unrecognised Gradio response:", outputs);
-        throw new Error(
-          "The backend responded, but no inspection result object was found in its output " +
-          "(expected an object with fields like prediction / defects / summary). " +
-          "Response preview: " + JSON.stringify(outputs).slice(0, 400)
-        );
-      }
-
-      renderResult(data);
-      statusBox.className = "success";
-      statusBox.textContent = "Analysis completed successfully.";
-    } catch (error) {
-      console.error("Analysis failed:", error);
-      statusBox.className = "error";
-      statusBox.textContent = "Analysis failed. " + errorText(error);
-    } finally {
-      analyzeButton.disabled = false;
+    if (!data) {
+      throw new Error(
+        "No inspection result was found. Check the browser console for the complete Gradio response."
+      );
     }
-  });
+
+    renderResult(data);
+
+    statusBox.className = "success";
+    statusBox.textContent = "Analysis completed successfully.";
+
+  } catch (error) {
+    console.error("Analysis failed:", error);
+
+    statusBox.className = "error";
+    statusBox.textContent =
+      "Analysis failed. " + errorText(error);
+
+  } finally {
+    analyzeButton.disabled = false;
+  }
+});
+
 </script>
 </body>
 </html>
