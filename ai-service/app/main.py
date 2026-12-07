@@ -108,10 +108,9 @@ app.include_router(
 )
 
 # ============================================================
-# ZERO-GPU INSPECTION FUNCTION
+# GPU INSPECTION FUNCTION
 # ============================================================
 
-@spaces.GPU(duration=120)
 def run_gpu_inspection(image_path: str):
 
     logger.info("Starting GPU inspection...")
@@ -133,8 +132,12 @@ def run_gpu_inspection(image_path: str):
     name="analyze",
     concurrency_limit=1,
 )
+@spaces.GPU(duration=120)
 def analyze_image(image_file: FileData):
 
+    logger.info("Received image analysis request.")
+
+    # Get uploaded image path
     if isinstance(image_file, dict):
         uploaded_path = image_file.get("path")
     else:
@@ -154,9 +157,15 @@ def analyze_image(image_file: FileData):
             detail="Uploaded image could not be found.",
         )
 
+    # Validate image format
     allowed_extensions = {
-        ".jpg", ".jpeg", ".png",
-        ".bmp", ".tif", ".tiff", ".webp",
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".bmp",
+        ".tif",
+        ".tiff",
+        ".webp",
     }
 
     suffix = uploaded_path.suffix.lower()
@@ -167,12 +176,12 @@ def analyze_image(image_file: FileData):
             detail="Unsupported image format.",
         )
 
+    # Generate inspection ID
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     inspection_id = f"INS-{timestamp}"
 
     original_image_path = (
-        ORIGINAL_IMAGES_DIR
-        / f"{inspection_id}{suffix}"
+        ORIGINAL_IMAGES_DIR / f"{inspection_id}{suffix}"
     )
 
     shutil.copy2(
@@ -187,31 +196,46 @@ def analyze_image(image_file: FileData):
 
     try:
 
+        # Run complete inspection
         result = run_gpu_inspection(
             str(original_image_path)
         )
 
+        if not isinstance(result, dict):
+            raise TypeError(
+                "run_inspection() did not return a dictionary."
+            )
+
+        # Add inspection information
         result["inspection_id"] = inspection_id
         result["original_image_path"] = str(
             original_image_path
         )
 
-        # Convert artifact paths into browser-accessible URLs.
-        for key, artifact_path in result.get(
-            "artifacts", {}
-        ).items():
+        # Convert artifact paths into browser-accessible URLs
+        artifacts = result.get("artifacts", {})
 
-            artifact_path = Path(artifact_path)
+        for key, artifact_path in artifacts.items():
 
-            relative_path = artifact_path.relative_to(
-                OUTPUTS_DIR
-            )
+            artifact_path = Path(artifact_path).resolve()
 
-            result["artifacts"][key] = (
-                "/outputs/" + relative_path.as_posix()
-            )
+            try:
+                relative_path = artifact_path.relative_to(
+                    OUTPUTS_DIR.resolve()
+                )
 
-        # Save inspection JSON for PDF report generation.
+                result["artifacts"][key] = (
+                    "/outputs/" + relative_path.as_posix()
+                )
+
+            except ValueError:
+
+                logger.warning(
+                    "Artifact is outside OUTPUTS_DIR: %s",
+                    artifact_path,
+                )
+
+        # Save inspection JSON for PDF report generation
         json_path = (
             INSPECTION_RESULTS_DIR
             / f"{inspection_id}.json"
@@ -227,12 +251,15 @@ def analyze_image(image_file: FileData):
                 file,
                 indent=4,
                 ensure_ascii=False,
+                default=str,
             )
 
         logger.info(
-            "Inspection saved: %s",
+            "Inspection saved successfully: %s",
             inspection_id,
         )
+
+        logger.info("Returning inspection results to frontend.")
 
         return result
 
