@@ -70,6 +70,7 @@ async def analyze_uploaded_image(
 # Save complete inspection result as JSON.
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         result_id = f"INS-{timestamp}"
+        result["inspection_id"] = result_id
 
         json_path = INSPECTION_RESULTS_DIR / f"{result_id}.json"
 

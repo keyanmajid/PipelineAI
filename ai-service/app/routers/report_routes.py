@@ -26,6 +26,11 @@ class ReportMetadata(BaseModel):
     project_name: str
     pipeline_id: str
     weld_joint_id: str
+    inspection_date: str | None = None
+    inspection_method: str | None = None
+    inspection_location: str | None = None
+    inspector_name: str | None = None
+    inspector_id: str | None = None
 
 
 @router.post("/generate/{inspection_id}")

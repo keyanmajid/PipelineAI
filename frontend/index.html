@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PipelineAI | Weld Inspection Demo</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 28px 18px 48px; background: #f4f5f7; color: #20242a; font-family: Arial, Helvetica, sans-serif; }
+    .container { max-width: 1100px; margin: 0 auto; }
+    header { margin-bottom: 22px; }
+    h1 { margin: 0 0 6px; font-size: 28px; }
+    h2 { margin: 0 0 16px; font-size: 19px; }
+    h3 { margin: 18px 0 10px; font-size: 15px; }
+    .muted { color: #667085; font-size: 14px; }
+    .panel { background: #fff; border: 1px solid #dfe3e8; border-radius: 8px; padding: 20px; margin-bottom: 18px; }
+    .upload-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    input[type=file] { max-width: 100%; }
+    button { border: 0; border-radius: 5px; padding: 11px 18px; background: #a92532; color: #fff; font-size: 14px; cursor: pointer; }
+    button:disabled { background: #aeb4bd; cursor: not-allowed; }
+    #status { margin-top: 12px; font-size: 14px; white-space: pre-wrap; }
+    .error { color: #b42318; }
+    .success { color: #167647; }
+    .hidden { display: none !important; }
+    .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .metric { border: 1px solid #e3e6eb; border-radius: 7px; padding: 14px; min-width: 0; }
+    .metric .label { color: #667085; font-size: 12px; margin-bottom: 8px; }
+    .metric .value { font-size: 21px; font-weight: 700; overflow-wrap: anywhere; }
+    .metric .value.small { font-size: 15px; }
+    .prediction { border-left: 4px solid #a92532; }
+    .image-wrap { width: 100%; overflow: auto; background: #17191d; border-radius: 6px; text-align: center; padding: 8px; }
+    #annotatedCanvas { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 12px; color: #667085; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+    .bars { display: grid; gap: 12px; }
+    .bar-row { display: grid; grid-template-columns: 155px 1fr 55px; gap: 10px; align-items: center; font-size: 13px; }
+    .bar-track { height: 10px; background: #edf0f3; border-radius: 20px; overflow: hidden; }
+    .bar-fill { height: 100%; background: #a92532; border-radius: 20px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #e8ebef; vertical-align: top; }
+    th { color: #667085; font-weight: 600; white-space: nowrap; }
+    .table-wrap { overflow-x: auto; }
+    .note { padding: 12px 14px; background: #fff8e8; border: 1px solid #f1dfb7; border-radius: 6px; color: #755516; font-size: 13px; line-height: 1.5; }
+    .note.danger { background: #fef3f2; border-color: #f4c7c3; color: #912018; }
+    .warnings { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: #755516; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; font-weight: 700; color: #fff; }
+    .v-WITHIN { background: #167647; }
+    .v-BORDERLINE { background: #d98a00; }
+    .v-EXCEEDS { background: #b42318; }
+    .v-UNKNOWN { background: #667085; }
+    .artifacts { display: grid; gap: 18px; }
+    .artifacts img { max-width: 100%; border: 1px solid #dfe3e8; border-radius: 6px; background: #17191d; }
+    .artifacts a { font-size: 13px; color: #a92532; }
+    .report-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+    button.secondary { background: #fff; color: #a92532; border: 1px solid #a92532; }
+    button.secondary:disabled { background: #fff; color: #aeb4bd; border-color: #d0d5dd; }
+    .report-form { margin-top: 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+    .report-form label { display: block; font-size: 12px; color: #667085; margin-bottom: 4px; }
+    .report-form input { width: 100%; padding: 9px; border: 1px solid #d0d5dd; border-radius: 5px; font-size: 13px; font-family: inherit; }
+    .report-form input.invalid { border-color: #b42318; background: #fef3f2; }
+    pre.json { background: #17191d; color: #e6e8eb; padding: 14px; border-radius: 6px; overflow: auto; font-size: 12px; max-height: 360px; }
+    @media (max-width: 760px) {
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .bar-row { grid-template-columns: 115px 1fr 45px; }
+    }
+    @media (max-width: 440px) {
+      .panel { padding: 15px; }
+      body { padding: 18px 12px 32px; }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>PipelineAI</h1>
+    <div class="muted">SG-DINOv2 Weld Defect Classification — Model Demonstration</div>
+  </header>
+
+  <section class="panel">
+    <h2>Upload weld radiograph</h2>
+    <div class="upload-row">
+      <input type="file" id="imageFile" accept="image/*">
+      <button id="analyzeButton" disabled>Analyze Image</button>
+    </div>
+    <div id="status" class="muted">Select an image to begin.</div>
+  </section>
+
+  <div id="output" class="hidden">
+
+    <section class="panel">
+      <h2>Inspection result</h2>
+      <div class="grid">
+        <div class="metric prediction"><div class="label">Predicted class</div><div class="value" id="prediction">—</div></div>
+        <div class="metric"><div class="label">Model confidence</div><div class="value" id="confidence">—</div></div>
+        <div class="metric"><div class="label">Patch vote ratio</div><div class="value" id="voteRatio">—</div></div>
+        <div class="metric"><div class="label">Detected regions</div><div class="value" id="regionCount">—</div></div>
+        <div class="metric"><div class="label">Image</div><div class="value small" id="imageName">—</div></div>
+        <div class="metric"><div class="label">Dimensions</div><div class="value small" id="imageDims">—</div></div>
+        <div class="metric"><div class="label">Device</div><div class="value small" id="device">—</div></div>
+        <div class="metric"><div class="label">Classes above threshold</div><div class="value small" id="detectedClasses">—</div></div>
+      </div>
+      <p class="muted" id="modelInfo" style="margin:14px 0 0;"></p>
+    </section>
+
+    <section class="panel" id="warningsPanel">
+      <h2>Warnings</h2>
+      <div id="measurementWarning" class="note danger hidden" style="margin-bottom:12px;"></div>
+      <ul class="warnings" id="warningList"></ul>
+    </section>
+
+    <section class="panel">
+      <h2>Radiograph and detected regions</h2>
+      <div class="image-wrap"><canvas id="annotatedCanvas"></canvas></div>
+      <div class="legend">
+        <span><i class="dot" style="background:#2fb344"></i>Within limit</span>
+        <span><i class="dot" style="background:#ff9f0a"></i>Borderline</span>
+        <span><i class="dot" style="background:#e5383b"></i>Exceeds limit</span>
+        <span><i class="dot" style="background:#98a2b3"></i>Unknown</span>
+        <span>Boxes are model-generated candidate regions, not verified defect boundaries.</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Class probability scores</h2>
+      <div id="probabilityBars" class="bars"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Patch analysis</h2>
+      <div class="grid">
+        <div class="metric"><div class="label">Total possible patches</div><div class="value" id="totalPatches">—</div></div>
+        <div class="metric"><div class="label">Classified patches</div><div class="value" id="classifiedPatches">—</div></div>
+        <div class="metric"><div class="label">Skipped patches</div><div class="value" id="skippedPatches">—</div></div>
+        <div class="metric"><div class="label">Flagged patches</div><div class="value" id="flaggedPatches">—</div></div>
+        <div class="metric"><div class="label">Patch size</div><div class="value" id="patchSize">—</div></div>
+        <div class="metric"><div class="label">Stride</div><div class="value" id="stride">—</div></div>
+        <div class="metric"><div class="label">Batch size</div><div class="value" id="batchSize">—</div></div>
+        <div class="metric"><div class="label">Confidence threshold</div><div class="value" id="confThreshold">—</div></div>
+      </div>
+      <div class="table-wrap" style="margin-top:14px;">
+        <table>
+          <thead><tr><th>Class</th><th>Patch count</th></tr></thead>
+          <tbody id="patchCounts"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Candidate regions</h2>
+      <div class="table-wrap">
+        <table>
+          <thead id="defectHead"></thead>
+          <tbody id="defectRows"></tbody>
+        </table>
+      </div>
+      <p id="noDefects" class="muted hidden">No candidate regions were returned.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Region spacing</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>From → To</th><th>Gap (mm)</th><th>Centre distance (mm)</th><th>Straight-line distance (mm)</th></tr>
+          </thead>
+          <tbody id="spacingRows"></tbody>
+        </table>
+      </div>
+      <p id="noSpacing" class="muted hidden">Spacing needs at least two regions.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Scale and measurement settings</h2>
+      <div class="grid">
+        <div class="metric"><div class="label">Scale (mm / px)</div><div class="value" id="scaleValue">—</div></div>
+        <div class="metric"><div class="label">Scale source</div><div class="value small" id="scaleSource">—</div></div>
+        <div class="metric"><div class="label">Scale is estimate</div><div class="value small" id="scaleEstimate">—</div></div>
+        <div class="metric"><div class="label">Measure axis</div><div class="value" id="mAxis">—</div></div>
+        <div class="metric"><div class="label">Datum (px)</div><div class="value" id="mDatum">—</div></div>
+        <div class="metric"><div class="label">Direction</div><div class="value" id="mDirection">—</div></div>
+        <div class="metric"><div class="label">Tolerance (mm)</div><div class="value" id="mTolerance">—</div></div>
+        <div class="metric"><div class="label">Location tolerance (px)</div><div class="value" id="mLocTol">—</div></div>
+        <div class="metric"><div class="label">Circumference (mm)</div><div class="value" id="mCirc">—</div></div>
+      </div>
+      <h3>Configured acceptance limits (mm)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Class</th><th>Limit (mm)</th></tr></thead>
+          <tbody id="limitRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>ROI and region settings</h2>
+      <div class="grid">
+        <div class="metric"><div class="label">ROI mode</div><div class="value small" id="roiMode">—</div></div>
+        <div class="metric"><div class="label">ROI orientation</div><div class="value small" id="roiOrientation">—</div></div>
+        <div class="metric"><div class="label">ROI coverage</div><div class="value" id="roiCoverage">—</div></div>
+        <div class="metric"><div class="label">ROI connected parts</div><div class="value" id="roiParts">—</div></div>
+        <div class="metric"><div class="label">Region mode</div><div class="value small" id="regionMode">—</div></div>
+        <div class="metric"><div class="label">CAM source</div><div class="value small" id="camSource">—</div></div>
+        <div class="metric"><div class="label">Region level</div><div class="value" id="regionLevel">—</div></div>
+        <div class="metric"><div class="label">Grad-CAM patches</div><div class="value" id="gradcamPatches">—</div></div>
+        <div class="metric"><div class="label">Gate-vetoed patches</div><div class="value" id="gateVetoed">—</div></div>
+      </div>
+      <h3>Dark-anomaly gate</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+          <tbody id="darkGateRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Verdict summary</h2>
+      <div class="grid">
+        <div class="metric"><div class="label">Total regions</div><div class="value" id="totalRegions">—</div></div>
+        <div class="metric"><div class="label">Exceeds configured limit</div><div class="value" id="exceeds">—</div></div>
+        <div class="metric"><div class="label">Borderline</div><div class="value" id="borderline">—</div></div>
+        <div class="metric"><div class="label">Within configured limit</div><div class="value" id="within">—</div></div>
+        <div class="metric"><div class="label">Unknown</div><div class="value" id="unknown">—</div></div>
+      </div>
+      <div class="note" style="margin-top:14px;">
+        AI-assisted screening only. Candidate regions and estimated measurements are not validated defect boundaries and must not be used alone for weld acceptance. A qualified inspector or engineer must review the original radiograph and applicable inspection requirements.
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Inspection report</h2>
+      <p class="muted" style="margin:0 0 14px;">Fill in the inspection details (fields marked * are required for the server PDF), then generate the PDF through your FastAPI report service. The browser versions work offline as a fallback.</p>
+
+      <div class="report-form">
+        <div><label for="rpProject">Project name *</label><input type="text" id="rpProject" placeholder="e.g. Northern Gas Line Phase 2"></div>
+        <div><label for="rpPipeline">Pipeline ID *</label><input type="text" id="rpPipeline" placeholder="e.g. PL-101"></div>
+        <div><label for="rpJoint">Weld joint ID *</label><input type="text" id="rpJoint" placeholder="e.g. WJ-045"></div>
+        <div><label for="rpDate">Inspection date</label><input type="date" id="rpDate"></div>
+        <div><label for="rpMethod">Inspection method</label><input type="text" id="rpMethod" placeholder="e.g. Radiographic Testing (RT)"></div>
+        <div><label for="rpLocation">Location</label><input type="text" id="rpLocation" placeholder="e.g. Karachi, Sindh"></div>
+        <div><label for="rpInspector">Inspector name</label><input type="text" id="rpInspector" placeholder="Inspector name"></div>
+        <div><label for="rpInspectorId">Inspector ID</label><input type="text" id="rpInspectorId" placeholder="Inspector ID"></div>
+      </div>
+
+      <div class="report-actions" style="margin-top:16px;">
+        <button id="serverReportButton" disabled>Generate PDF report (server)</button>
+        <button id="reportPrintButton" class="secondary" disabled>Browser report (print)</button>
+        <button id="reportDownloadButton" class="secondary" disabled>Download report (.html)</button>
+      </div>
+      <div id="reportStatus" class="muted" style="margin-top:12px; white-space:pre-wrap;"></div>
+    </section>
+
+    <section class="panel" id="artifactsPanel">
+      <h2>Generated artifacts</h2>
+      <div class="artifacts" id="artifactList"></div>
+      <p class="muted" id="artifactNote" style="margin:12px 0 0;"></p>
+    </section>
+
+    <section class="panel">
+      <h2>Raw API response</h2>
+      <pre class="json" id="rawJson"></pre>
+    </section>
+  </div>
+</div>
+
+<script>
+  const API_ORIGIN = "http://127.0.0.1:8000";
+  const API_URL = `${API_ORIGIN}/api/v1/model/analyze`;
+  // Folder URL where FastAPI serves the "outputs" directory.
+  const ARTIFACT_BASE_URL = `${API_ORIGIN}/outputs/`;
+  // report_routes.py: router prefix "/reports" + "/generate/{inspection_id}" (mounted under /api/v1)
+  const REPORT_URL = `${API_ORIGIN}/api/v1/reports/generate`;
+
+  const VERDICT_COLORS = { WITHIN: "#2fb344", BORDERLINE: "#ff9f0a", EXCEEDS: "#e5383b", UNKNOWN: "#98a2b3" };
+
+  const fileInput = document.getElementById("imageFile");
+  const analyzeButton = document.getElementById("analyzeButton");
+  const statusBox = document.getElementById("status");
+  const output = document.getElementById("output");
+  const canvas = document.getElementById("annotatedCanvas");
+  const ctx = canvas.getContext("2d");
+  let selectedImageUrl = null;
+  let lastResult = null;
+
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files[0];
+    output.classList.add("hidden");
+    statusBox.className = "muted";
+    statusBox.textContent = file ? `Selected: ${file.name}` : "Select an image to begin.";
+    analyzeButton.disabled = !file;
+    if (selectedImageUrl) URL.revokeObjectURL(selectedImageUrl);
+    selectedImageUrl = file ? URL.createObjectURL(file) : null;
+  });
+
+  // ---------- helpers ----------
+  function percent(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? `${(n * 100).toFixed(1)}%` : "—";
+  }
+  function num(value, digits = 2) {
+    if (value === undefined || value === null || value === "") return "—";
+    const n = Number(value);
+    return Number.isFinite(n) ? n.toFixed(digits) : "—";
+  }
+  function setText(id, value) {
+    document.getElementById(id).textContent =
+      value === undefined || value === null || value === "" ? "—" : value;
+  }
+  function el(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+  function fillKeyValueRows(bodyId, obj, formatter) {
+    const body = document.getElementById(bodyId);
+    body.replaceChildren();
+    Object.entries(obj || {}).forEach(([key, value]) => {
+      const tr = el("tr");
+      tr.append(el("td", key), el("td", formatter ? formatter(value) : value));
+      body.appendChild(tr);
+    });
+  }
+  function fieldValue(id) {
+    return document.getElementById(id).value.trim() || null;
+  }
+
+  // ---------- existing renderers ----------
+  function renderProbabilityBars(probabilities) {
+    const container = document.getElementById("probabilityBars");
+    container.replaceChildren();
+    if (!probabilities || typeof probabilities !== "object") {
+      container.textContent = "Probability scores were not returned by the API.";
+      return;
+    }
+    Object.entries(probabilities).forEach(([name, value]) => {
+      const row = el("div", undefined, "bar-row");
+      const track = el("div", undefined, "bar-track");
+      const fill = el("div", undefined, "bar-fill");
+      fill.style.width = `${Math.max(0, Math.min(1, Number(value) || 0)) * 100}%`;
+      track.appendChild(fill);
+      row.append(el("div", name), track, el("strong", percent(value)));
+      container.appendChild(row);
+    });
+  }
+
+  function renderPatchCounts(counts) {
+    const body = document.getElementById("patchCounts");
+    body.replaceChildren();
+    Object.entries(counts || {}).forEach(([name, count]) => {
+      const tr = el("tr");
+      tr.append(el("td", name), el("td", count));
+      body.appendChild(tr);
+    });
+  }
+
+  // ---------- candidate regions (all measurement fields) ----------
+  const DEFECT_COLUMNS = [
+    ["#", (d, i) => d.id ?? i + 1],
+    ["Class", d => d.class || "Unknown"],
+    ["Class prob.", d => percent(d.class_probability)],
+    ["Defect prob.", d => percent(d.defect_probability)],
+    ["Verdict", d => d.verdict, "badge"],
+    ["Explanation", d => d.verdict_explanation],
+    ["Start (mm)", d => num(d.start_mm)],
+    ["End (mm)", d => num(d.end_mm)],
+    ["Centre (mm)", d => num(d.centre_mm)],
+    ["Length along (mm)", d => num(d.length_along_mm)],
+    ["Length across (mm)", d => num(d.length_across_mm)],
+    ["Largest dim. (mm)", d => num(d.size_mm)],
+    ["Limit (mm)", d => d.limit_mm === null || d.limit_mm === undefined ? "—" : num(d.limit_mm, 1)],
+    ["Start (px)", d => num(d.start_px, 0)],
+    ["End (px)", d => num(d.end_px, 0)],
+    ["Largest dim. (px)", d => num(d.largest_dimension_px, 0)],
+    ["Offset from ROI centre (px)", d => num(d.offset_from_roi_centre_px, 1)],
+    ["Circumference angle (°)", d => num(d.circumference_angle_degrees, 1)],
+    ["Area (px²)", d => d.box?.area],
+    ["Heat score", d => num(d.box?.score, 3)],
+    ["Padded box (x1,y1,x2,y2)", d => boxText(d.box, ["x1", "y1", "x2", "y2"])],
+    ["Raw box (x1,y1,x2,y2)", d => boxText(d.box, ["rx1", "ry1", "rx2", "ry2"])],
+  ];
+
+  function boxText(box, keys) {
+    if (!box || !keys.every(k => box[k] !== undefined)) return "—";
+    return keys.map(k => box[k]).join(", ");
+  }
+
+  function renderDefects(defects) {
+    const head = document.getElementById("defectHead");
+    const body = document.getElementById("defectRows");
+    head.replaceChildren();
+    body.replaceChildren();
+    const list = Array.isArray(defects) ? defects : [];
+    document.getElementById("noDefects").classList.toggle("hidden", list.length > 0);
+
+    const headRow = el("tr");
+    DEFECT_COLUMNS.forEach(col => headRow.appendChild(el("th", col[0])));
+    head.appendChild(headRow);
+
+    list.forEach((defect, index) => {
+      const tr = el("tr");
+      DEFECT_COLUMNS.forEach(([, getter, kind]) => {
+        const value = getter(defect, index);
+        const td = el("td");
+        if (kind === "badge" && value) {
+          td.appendChild(el("span", value, `badge v-${value}`));
+        } else {
+          td.textContent = value === undefined || value === null ? "—" : value;
+        }
+        tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    });
+  }
+
+  function renderSpacing(defects) {
+    const body = document.getElementById("spacingRows");
+    body.replaceChildren();
+    const list = (Array.isArray(defects) ? defects : []).filter(d => d.gap_to_next_mm !== null && d.gap_to_next_mm !== undefined);
+    document.getElementById("noSpacing").classList.toggle("hidden", list.length > 0);
+    list.forEach(d => {
+      const tr = el("tr");
+      tr.append(
+        el("td", `D${d.id} → D${d.id + 1}`),
+        el("td", num(d.gap_to_next_mm)),
+        el("td", num(d.centre_distance_to_next_mm)),
+        el("td", num(d.straight_line_distance_to_next_mm))
+      );
+      body.appendChild(tr);
+    });
+  }
+
+  // ---------- canvas ----------
+  function drawImageAndBoxes(imageUrl, defects) {
+    const image = new Image();
+    image.onload = () => {
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(image, 0, 0);
+      (Array.isArray(defects) ? defects : []).forEach((defect, index) => {
+        const b = defect.box || {};
+        if (![b.x1, b.y1, b.x2, b.y2].every(v => Number.isFinite(Number(v)))) return;
+        const color = VERDICT_COLORS[defect.verdict] || VERDICT_COLORS.UNKNOWN;
+        const x = Number(b.x1), y = Number(b.y1);
+        const w = Number(b.x2) - x, h = Number(b.y2) - y;
+        if (w <= 0 || h <= 0) return;
+        ctx.lineWidth = Math.max(2, image.naturalWidth / 700);
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.strokeRect(x, y, w, h);
+        const sizeText = Number.isFinite(Number(defect.size_mm)) ? ` ${Number(defect.size_mm).toFixed(1)}mm` : "";
+        const label = `D${defect.id ?? index + 1} ${defect.class || "Candidate region"}${sizeText}`;
+        const fontSize = Math.max(14, image.naturalWidth / 90);
+        ctx.font = `bold ${fontSize}px Arial`;
+        const labelWidth = ctx.measureText(label).width + 12;
+        const labelHeight = fontSize + 10;
+        const labelY = Math.max(0, y - labelHeight);
+        ctx.fillRect(x, labelY, labelWidth, labelHeight);
+        ctx.fillStyle = "#20242a";
+        ctx.fillText(label, x + 6, labelY + fontSize + 1);
+      });
+    };
+    image.onerror = () => {
+      statusBox.textContent = "Analysis completed, but the uploaded image preview could not be drawn.";
+    };
+    image.src = imageUrl;
+  }
+
+  // ---------- warnings and artifacts ----------
+  function renderWarnings(data) {
+    const list = document.getElementById("warningList");
+    list.replaceChildren();
+    (data.warnings || []).forEach(w => list.appendChild(el("li", w)));
+    const mw = document.getElementById("measurementWarning");
+    mw.textContent = data.measurement_warning || "";
+    mw.classList.toggle("hidden", !data.measurement_warning);
+    document.getElementById("warningsPanel").classList.toggle(
+      "hidden", !(data.warnings || []).length && !data.measurement_warning
+    );
+  }
+
+  function renderArtifacts(artifacts) {
+    const container = document.getElementById("artifactList");
+    container.replaceChildren();
+    const entries = Object.entries(artifacts || {});
+    const panel = document.getElementById("artifactsPanel");
+    panel.classList.toggle("hidden", entries.length === 0);
+    document.getElementById("artifactNote").textContent = entries.length
+      ? `Files are loaded from ${ARTIFACT_BASE_URL}. If images do not appear, make sure FastAPI serves the outputs folder.`
+      : "";
+    entries.forEach(([name, path]) => {
+      const fileName = String(path).split(/[\\/]/).pop();
+      const url = ARTIFACT_BASE_URL + encodeURIComponent(fileName);
+      const wrap = el("div");
+      wrap.appendChild(el("h3", name.replaceAll("_", " ")));
+      if (/\.(png|jpe?g|webp)$/i.test(fileName)) {
+        const img = el("img");
+        img.src = url;
+        img.alt = name;
+        img.loading = "lazy";
+        wrap.appendChild(img);
+        wrap.appendChild(el("br"));
+      }
+      const link = el("a", `Open / download ${fileName}`);
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      wrap.appendChild(link);
+      container.appendChild(wrap);
+    });
+  }
+
+  // ---------- main renderer ----------
+  function renderResult(data) {
+    output.classList.remove("hidden");
+    const summary = data.summary || {};
+    const settings = data.patch_settings || {};
+    const roi = data.roi || {};
+    const region = data.region_settings || {};
+    const scale = data.scale || {};
+    const ms = data.measurement_settings || {};
+
+    // result
+    setText("prediction", data.prediction);
+    setText("confidence", percent(data.confidence));
+    setText("voteRatio", percent(data.patch_vote_ratio));
+    setText("regionCount", summary.total_regions ?? (data.defects || []).length);
+    setText("imageName", data.image);
+    setText("imageDims", data.image_dimensions ? `${data.image_dimensions.width} × ${data.image_dimensions.height}px` : "—");
+    setText("device", data.device);
+    setText("detectedClasses", (data.detected_classes_above_threshold || []).join(", ") || "None");
+    setText("modelInfo", `${data.model || "Model"} | ${data.architecture || ""} | ${data.inspection_version || ""}`);
+
+    renderWarnings(data);
+
+    // patches
+    setText("totalPatches", settings.total_possible_patches ?? summary.total_possible_patches);
+    setText("classifiedPatches", settings.classified_patches ?? summary.classified_patches);
+    setText("skippedPatches", settings.skipped_patches ?? summary.skipped_patches);
+    setText("flaggedPatches", summary.flagged_patches);
+    setText("patchSize", settings.patch_size);
+    setText("stride", settings.stride);
+    setText("batchSize", settings.batch_size);
+    setText("confThreshold", settings.confidence_threshold !== undefined ? percent(settings.confidence_threshold) : "—");
+    renderProbabilityBars(data.mean_probabilities || summary.mean_probabilities);
+    renderPatchCounts(data.patch_class_counts || summary.class_counts);
+
+    // regions
+    renderDefects(data.defects);
+    renderSpacing(data.defects);
+
+    // scale + measurement settings
+    setText("scaleValue", scale.mm_per_pixel !== undefined ? Number(scale.mm_per_pixel).toFixed(4) : "—");
+    setText("scaleSource", scale.source);
+    setText("scaleEstimate", scale.is_estimate === undefined ? "—" : (scale.is_estimate ? "Yes — not calibrated" : "No — calibrated"));
+    setText("mAxis", ms.axis);
+    setText("mDatum", num(ms.datum_px, 1));
+    setText("mDirection", ms.direction === 1 ? "+1 (increasing)" : ms.direction === -1 ? "−1 (decreasing)" : "—");
+    setText("mTolerance", num(ms.tolerance_mm));
+    setText("mLocTol", ms.location_tolerance_px);
+    setText("mCirc", ms.circumference_mm ?? "Not set");
+    fillKeyValueRows("limitRows", ms.acceptance_limits_mm, v => Number(v) === 0 ? "0 (not allowed)" : v);
+
+    // roi + region settings
+    setText("roiMode", roi.mode);
+    setText("roiOrientation", roi.orientation);
+    setText("roiCoverage", roi.coverage_percent !== undefined ? `${Number(roi.coverage_percent).toFixed(1)}%` : "—");
+    setText("roiParts", roi.connected_parts ?? summary.roi_connected_parts);
+    setText("regionMode", region.mode);
+    setText("camSource", region.cam_source);
+    setText("regionLevel", region.region_level);
+    setText("gradcamPatches", summary.gradcam_patches);
+    setText("gateVetoed", summary.gate_vetoed_patches);
+    fillKeyValueRows("darkGateRows", region.dark_gate);
+
+    // verdict summary
+    setText("totalRegions", summary.total_regions);
+    setText("exceeds", summary.exceeds);
+    setText("borderline", summary.borderline);
+    setText("within", summary.within);
+    setText("unknown", summary.unknown);
+
+    renderArtifacts(data.artifacts);
+    document.getElementById("rawJson").textContent = JSON.stringify(data, null, 2);
+    lastResult = data;
+    document.getElementById("reportPrintButton").disabled = false;
+    document.getElementById("serverReportButton").disabled = false;
+    document.getElementById("reportDownloadButton").disabled = false;
+
+    if (selectedImageUrl) drawImageAndBoxes(selectedImageUrl, data.defects);
+  }
+
+  // ---------- report ----------
+  function esc(value) {
+    return String(value ?? "—").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  // Collects every report form field in the shape the FastAPI ReportMetadata model expects.
+  function getReportMetadata() {
+    return {
+      project_name: fieldValue("rpProject"),
+      pipeline_id: fieldValue("rpPipeline"),
+      weld_joint_id: fieldValue("rpJoint"),
+      inspection_date: fieldValue("rpDate"),
+      inspection_method: fieldValue("rpMethod"),
+      inspection_location: fieldValue("rpLocation"),
+      inspector_name: fieldValue("rpInspector"),
+      inspector_id: fieldValue("rpInspectorId"),
+    };
+  }
+
+  function buildReportHtml(data) {
+    const s = data.summary || {};
+    const scale = data.scale || {};
+    const ms = data.measurement_settings || {};
+    const roi = data.roi || {};
+    const region = data.region_settings || {};
+    const ps = data.patch_settings || {};
+    const defects = Array.isArray(data.defects) ? data.defects : [];
+    const meta = getReportMetadata();
+    const now = new Date().toLocaleString();
+
+    const metaParts = [
+      meta.project_name && "Project: " + meta.project_name,
+      meta.pipeline_id && "Pipeline: " + meta.pipeline_id,
+      meta.weld_joint_id && "Weld joint: " + meta.weld_joint_id,
+      meta.inspection_date && "Inspection date: " + meta.inspection_date,
+      meta.inspection_method && "Method: " + meta.inspection_method,
+      meta.inspection_location && "Location: " + meta.inspection_location,
+      meta.inspector_name && "Inspector: " + meta.inspector_name,
+      meta.inspector_id && "Inspector ID: " + meta.inspector_id,
+    ].filter(Boolean).map(esc).join(" | ");
+
+    let image = "";
+    try { image = canvas.toDataURL("image/png"); } catch (e) { image = ""; }
+
+    const outcome = (s.exceeds || 0) > 0
+      ? "Regions exceed configured limits — engineer review required"
+      : (s.borderline || 0) > 0
+        ? "Borderline regions found — engineer review required"
+        : defects.length
+          ? "All regions within configured limits — engineer verification still required"
+          : "No candidate regions returned — engineer verification still required";
+
+    const colors = { WITHIN: "#167647", BORDERLINE: "#d98a00", EXCEEDS: "#b42318", UNKNOWN: "#667085" };
+
+    const rows = defects.map((d, i) => `<tr>
+      <td>D${esc(d.id ?? i + 1)}</td><td>${esc(d.class || "Unknown")}</td>
+      <td>${esc(num(d.start_mm))} – ${esc(num(d.end_mm))}</td>
+      <td>${esc(num(d.size_mm))}</td>
+      <td>${d.limit_mm === null || d.limit_mm === undefined ? "—" : esc(num(d.limit_mm, 1))}</td>
+      <td>${esc(percent(d.class_probability))}</td><td>${esc(percent(d.defect_probability))}</td>
+      <td style="color:${colors[d.verdict] || colors.UNKNOWN};font-weight:700">${esc(d.verdict)}</td>
+      <td>${esc(d.verdict_explanation)}</td></tr>`).join("") ||
+      `<tr><td colspan="9">No candidate regions were returned.</td></tr>`;
+
+    const counts = Object.entries(data.patch_class_counts || {})
+      .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+    const probs = Object.entries(data.mean_probabilities || {})
+      .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(percent(v))}</td></tr>`).join("");
+    const limits = Object.entries(ms.acceptance_limits_mm || {})
+      .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${Number(v) === 0 ? "0 (not allowed)" : esc(v)}</td></tr>`).join("");
+    const warnings = [data.measurement_warning, ...(data.warnings || [])].filter(Boolean)
+      .map(w => `<li>${esc(w)}</li>`).join("");
+
+    const overlayName = data.artifacts && data.artifacts.inspection_overlay
+      ? String(data.artifacts.inspection_overlay).split(/[\\/]/).pop() : null;
+    const overlayHtml = overlayName
+      ? `<h2>Grad-CAM inspection overlay</h2><img src="${esc(ARTIFACT_BASE_URL + encodeURIComponent(overlayName))}" alt="Inspection overlay" style="max-width:100%">`
+      : "";
+
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>PipelineAI Inspection Report — ${esc(data.image)}</title>
+<style>
+  body{font-family:Arial,Helvetica,sans-serif;color:#20242a;margin:0;padding:32px;max-width:900px;margin:0 auto;font-size:13px;line-height:1.5}
+  h1{font-size:24px;margin:0 0 4px} h2{font-size:16px;margin:26px 0 10px;border-bottom:2px solid #a92532;padding-bottom:4px}
+  .meta{color:#667085;font-size:12px} table{width:100%;border-collapse:collapse;margin-bottom:6px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e3e6eb;vertical-align:top;font-size:12px} th{color:#667085}
+  .kv{display:grid;grid-template-columns:repeat(4,1fr);gap:8px} .kv div{border:1px solid #e3e6eb;border-radius:6px;padding:8px}
+  .kv span{display:block;color:#667085;font-size:11px} .kv b{font-size:14px}
+  .outcome{border-left:4px solid #a92532;background:#fdf2f3;padding:10px 12px;font-weight:700}
+  img{max-width:100%;border:1px solid #dfe3e8} .sign{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:36px}
+  .sign div{border-top:1px solid #20242a;padding-top:6px;font-size:12px}
+  .note{background:#fff8e8;border:1px solid #f1dfb7;padding:10px 12px;font-size:12px;color:#755516;margin-top:20px}
+  @media print{body{padding:0} h2{break-after:avoid} tr,img{break-inside:avoid}}
+</style></head><body>
+<h1>PipelineAI — Weld Radiograph Inspection Report</h1>
+<div class="meta">Generated ${esc(now)}${metaParts ? "<br>" + metaParts : ""}</div>
+
+<h2>Summary</h2>
+<p class="outcome">${esc(outcome)}</p>
+<div class="kv">
+  <div><span>Image</span><b>${esc(data.image)}</b></div>
+  <div><span>Dimensions</span><b>${data.image_dimensions ? esc(data.image_dimensions.width + " × " + data.image_dimensions.height + " px") : "—"}</b></div>
+  <div><span>Predicted class</span><b>${esc(data.prediction)}</b></div>
+  <div><span>Confidence</span><b>${esc(percent(data.confidence))}</b></div>
+  <div><span>Regions</span><b>${esc(s.total_regions ?? defects.length)}</b></div>
+  <div><span>Exceeds / Borderline</span><b>${esc(s.exceeds ?? 0)} / ${esc(s.borderline ?? 0)}</b></div>
+  <div><span>Within / Unknown</span><b>${esc(s.within ?? 0)} / ${esc(s.unknown ?? 0)}</b></div>
+  <div><span>Patch vote ratio</span><b>${esc(percent(data.patch_vote_ratio))}</b></div>
+</div>
+
+<h2>Annotated radiograph</h2>
+${image ? `<img src="${image}" alt="Annotated radiograph">` : "<p>Image preview unavailable.</p>"}
+${overlayHtml}
+
+<h2>Candidate regions</h2>
+<table><thead><tr><th>ID</th><th>Class</th><th>Position (mm)</th><th>Size (mm)</th><th>Limit (mm)</th><th>Class prob.</th><th>Defect prob.</th><th>Verdict</th><th>Explanation</th></tr></thead><tbody>${rows}</tbody></table>
+
+<h2>Measurement basis</h2>
+<table><tbody>
+<tr><td>Scale</td><td>${esc(num(scale.mm_per_pixel, 4))} mm/px (${esc(scale.source)}) — ${scale.is_estimate ? "ESTIMATE, not calibrated" : "calibrated"}</td></tr>
+<tr><td>Axis / datum / direction</td><td>${esc(ms.axis)} / ${esc(num(ms.datum_px, 1))} px / ${esc(ms.direction)}</td></tr>
+<tr><td>Verdict tolerance</td><td>${esc(num(ms.tolerance_mm))} mm</td></tr>
+</tbody></table>
+<table><thead><tr><th>Class</th><th>Configured limit (mm)</th></tr></thead><tbody>${limits}</tbody></table>
+
+<h2>Model and processing</h2>
+<table><tbody>
+<tr><td>Model</td><td>${esc(data.model)} — ${esc(data.architecture)} (${esc(data.inspection_version)}), device: ${esc(data.device)}</td></tr>
+<tr><td>Patches</td><td>${esc(ps.classified_patches)} classified of ${esc(ps.total_possible_patches)} (${esc(ps.skipped_patches)} skipped), size ${esc(ps.patch_size)}, stride ${esc(ps.stride)}, threshold ${esc(percent(ps.confidence_threshold))}, flagged ${esc(s.flagged_patches)}</td></tr>
+<tr><td>ROI</td><td>${esc(roi.mode)}, ${esc(roi.orientation)}, coverage ${esc(num(roi.coverage_percent, 1))}%, parts ${esc(roi.connected_parts)}</td></tr>
+<tr><td>Region method</td><td>${esc(region.mode)}, CAM source ${esc(region.cam_source)}, level ${esc(region.region_level)}; Grad-CAM patches ${esc(s.gradcam_patches)}, gate-vetoed ${esc(s.gate_vetoed_patches)}</td></tr>
+</tbody></table>
+<table style="width:48%;display:inline-table;margin-right:2%"><thead><tr><th>Class</th><th>Patches</th></tr></thead><tbody>${counts}</tbody></table>
+<table style="width:48%;display:inline-table"><thead><tr><th>Class</th><th>Mean probability</th></tr></thead><tbody>${probs}</tbody></table>
+
+<h2>Warnings</h2>
+<ul>${warnings || "<li>None</li>"}</ul>
+
+<div class="note">AI-assisted screening only. Candidate regions and measurements are not validated defect boundaries and are not an automated code-compliance determination. A qualified welding/inspection engineer must review the original radiograph and make all acceptance decisions.</div>
+
+<div class="sign"><div>Reviewer name / qualification</div><div>Signature and date</div></div>
+</body></html>`;
+  }
+
+  // ---------- server PDF report ----------
+  document.getElementById("serverReportButton").addEventListener("click", async () => {
+    if (!lastResult) return;
+    const btn = document.getElementById("serverReportButton");
+    // Shadow the global status box so messages show right under the report buttons.
+    const statusBox = document.getElementById("reportStatus");
+    const metadata = getReportMetadata();
+    console.log("Generate PDF clicked", { inspection_id: lastResult.inspection_id, metadata });
+
+    // Highlight required fields that are empty.
+    const required = [["rpProject", "project_name"], ["rpPipeline", "pipeline_id"], ["rpJoint", "weld_joint_id"]];
+    required.forEach(([id, key]) =>
+      document.getElementById(id).classList.toggle("invalid", !metadata[key])
+    );
+
+    btn.disabled = true;
+    statusBox.className = "muted";
+    statusBox.textContent = "Generating PDF report...";
+    try {
+      const inspectionId = lastResult.inspection_id || lastResult.id;
+      if (!inspectionId) {
+        throw new Error("The analyze response has no inspection_id, so the server cannot find the saved inspection result.");
+      }
+      if (!metadata.project_name || !metadata.pipeline_id || !metadata.weld_joint_id) {
+        throw new Error("Project name, Pipeline ID and Weld joint ID are required.");
+      }
+
+      // 1) Ask the backend to build the PDF.
+      const response = await fetch(`${REPORT_URL}/${encodeURIComponent(inspectionId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(metadata),
+      });
+      if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
+      const json = await response.json();
+      if (!json.download_url) {
+        throw new Error("The report API did not return a download_url. Response: " + JSON.stringify(json));
+      }
+
+      // 2) Fetch the PDF as a blob so the download works cross-origin.
+      const pdfResponse = await fetch(API_ORIGIN + json.download_url);
+      if (!pdfResponse.ok) throw new Error(`PDF download failed: ${pdfResponse.status} ${await pdfResponse.text()}`);
+      const blobUrl = URL.createObjectURL(await pdfResponse.blob());
+
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `${json.report_id}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+
+      statusBox.className = "success";
+      statusBox.textContent = `PDF report generated (${json.report_id}).`;
+    } catch (error) {
+      statusBox.className = "error";
+      statusBox.textContent = "Report generation failed. " + error.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // ---------- browser report fallbacks ----------
+  document.getElementById("reportPrintButton").addEventListener("click", () => {
+    if (!lastResult) return;
+    const win = window.open("", "_blank");
+    if (!win) { alert("Pop-up blocked. Allow pop-ups for this page, or use the download button."); return; }
+    win.document.open();
+    win.document.write(buildReportHtml(lastResult));
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 600);
+  });
+
+  document.getElementById("reportDownloadButton").addEventListener("click", () => {
+    if (!lastResult) return;
+    const blob = new Blob([buildReportHtml(lastResult)], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const base = String(lastResult.image || "weld").replace(/\.[^.]+$/, "");
+    a.href = url;
+    a.download = `PipelineAI_report_${base}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  // ---------- analyze ----------
+  analyzeButton.addEventListener("click", async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    const formData = new FormData();
+    formData.append("file", file);
+    analyzeButton.disabled = true;
+    statusBox.className = "muted";
+    statusBox.textContent = "Analyzing image. Please wait...";
+    output.classList.add("hidden");
+
+    try {
+      const response = await fetch(API_URL, { method: "POST", body: formData });
+      const text = await response.text();
+      let data;
+      try { data = JSON.parse(text); } catch { data = text; }
+      if (!response.ok) {
+        throw new Error(typeof data === "object" ? JSON.stringify(data, null, 2) : data);
+      }
+      if (!data || typeof data !== "object") throw new Error("The API returned an unexpected response.");
+      renderResult(data);
+      statusBox.className = "success";
+      statusBox.textContent = "Analysis completed successfully.";
+    } catch (error) {
+      statusBox.className = "error";
+      statusBox.textContent = "Analysis failed. " + error.message +
+        " Check that FastAPI is running at " + API_ORIGIN + ".";
+    } finally {
+      analyzeButton.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
