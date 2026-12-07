@@ -133,7 +133,7 @@ def run_gpu_inspection(image_path: str):
     concurrency_limit=1,
 )
 @spaces.GPU(duration=120)
-def analyze_image(image_file: FileData) -> dict:
+def analyze_image(image_file: FileData) -> str:
 
     logger.info("Received image analysis request.")
 
@@ -261,7 +261,11 @@ def analyze_image(image_file: FileData) -> dict:
 
         logger.info("Returning inspection results to frontend.")
 
-        return result
+        return json.dumps(
+            result,
+            ensure_ascii=False,
+            default=str,
+        )
 
     except Exception as exc:
 
