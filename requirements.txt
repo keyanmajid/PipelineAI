@@ -6,7 +6,7 @@ python-multipart
 pydantic
 
 # Machine Learning
-torch
+
 torchvision
 transformers
 timm
