@@ -1,4 +1,3 @@
-
 import sys
 import json
 import logging
@@ -8,13 +7,13 @@ from datetime import datetime
 
 import spaces
 import torch
+import gradio as gr
 
 from gradio import Server
 from gradio.data_classes import FileData
 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi import HTTPException
 
 # ============================================================
 # PATHS
@@ -108,9 +107,40 @@ app.include_router(
 )
 
 # ============================================================
-# GPU INSPECTION FUNCTION
+# UPLOAD HELPERS
 # ============================================================
 
+ALLOWED_EXTENSIONS = {
+    ".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp",
+}
+
+
+def _get_uploaded_path(image_file) -> Path:
+    """Accept str, dict or FileData, whatever Gradio hands us."""
+    logger.info("Raw upload object: %r (%s)", image_file, type(image_file))
+
+    if isinstance(image_file, str):
+        raw = image_file
+    elif isinstance(image_file, dict):
+        raw = image_file.get("path") or image_file.get("name")
+    else:
+        raw = getattr(image_file, "path", None)
+
+    if not raw:
+        raise gr.Error("No image was uploaded.")
+
+    path = Path(raw)
+
+    if not path.is_file():
+        raise gr.Error(f"Uploaded image could not be found: {path}")
+
+    return path
+
+# ============================================================
+# GPU INSPECTION FUNCTION (model work only, no validation)
+# ============================================================
+
+@spaces.GPU(duration=300)
 def run_gpu_inspection(image_path: str):
 
     logger.info("Starting GPU inspection...")
@@ -132,120 +162,38 @@ def run_gpu_inspection(image_path: str):
     name="analyze",
     concurrency_limit=1,
 )
-@spaces.GPU(duration=120)
 def analyze_image(image_file: FileData) -> str:
 
     logger.info("Received image analysis request.")
 
-    # Get uploaded image path
-    if isinstance(image_file, dict):
-        uploaded_path = image_file.get("path")
-    else:
-        uploaded_path = image_file.path
-
-    if not uploaded_path:
-        raise HTTPException(
-            status_code=400,
-            detail="No image was uploaded.",
-        )
-
-    uploaded_path = Path(uploaded_path)
-
-    if not uploaded_path.is_file():
-        raise HTTPException(
-            status_code=400,
-            detail="Uploaded image could not be found.",
-        )
-
-    # Validate image format
-    allowed_extensions = {
-        ".jpg",
-        ".jpeg",
-        ".png",
-        ".bmp",
-        ".tif",
-        ".tiff",
-        ".webp",
-    }
-
+    uploaded_path = _get_uploaded_path(image_file)
     suffix = uploaded_path.suffix.lower()
 
-    if suffix not in allowed_extensions:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported image format.",
-        )
+    if suffix not in ALLOWED_EXTENSIONS:
+        raise gr.Error(f"Unsupported image format: '{suffix}'")
 
-    # Generate inspection ID
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     inspection_id = f"INS-{timestamp}"
 
-    original_image_path = (
-        ORIGINAL_IMAGES_DIR / f"{inspection_id}{suffix}"
-    )
+    original_image_path = ORIGINAL_IMAGES_DIR / f"{inspection_id}{suffix}"
 
-    shutil.copy2(
-        uploaded_path,
-        original_image_path,
-    )
+    shutil.copy2(uploaded_path, original_image_path)
 
-    logger.info(
-        "Image uploaded for inspection: %s",
-        inspection_id,
-    )
+    logger.info("Image uploaded for inspection: %s", inspection_id)
 
     try:
-
-        # Run complete inspection
-        result = run_gpu_inspection(
-            str(original_image_path)
-        )
+        result = run_gpu_inspection(str(original_image_path))
 
         if not isinstance(result, dict):
-            raise TypeError(
-                "run_inspection() did not return a dictionary."
-            )
+            raise TypeError("run_inspection() did not return a dictionary.")
 
-        # Add inspection information
         result["inspection_id"] = inspection_id
-        result["original_image_path"] = str(
-            original_image_path
-        )
+        result["original_image_path"] = str(original_image_path)
 
-        # Convert artifact paths into browser-accessible URLs
-        artifacts = result.get("artifacts", {})
+        # 1) Save the result with REAL disk paths (the PDF report reads this)
+        json_path = INSPECTION_RESULTS_DIR / f"{inspection_id}.json"
 
-        for key, artifact_path in artifacts.items():
-
-            artifact_path = Path(artifact_path).resolve()
-
-            try:
-                relative_path = artifact_path.relative_to(
-                    OUTPUTS_DIR.resolve()
-                )
-
-                result["artifacts"][key] = (
-                    "/outputs/" + relative_path.as_posix()
-                )
-
-            except ValueError:
-
-                logger.warning(
-                    "Artifact is outside OUTPUTS_DIR: %s",
-                    artifact_path,
-                )
-
-        # Save inspection JSON for PDF report generation
-        json_path = (
-            INSPECTION_RESULTS_DIR
-            / f"{inspection_id}.json"
-        )
-
-        with json_path.open(
-            "w",
-            encoding="utf-8",
-        ) as file:
-
+        with json_path.open("w", encoding="utf-8") as file:
             json.dump(
                 result,
                 file,
@@ -254,26 +202,38 @@ def analyze_image(image_file: FileData) -> str:
                 default=str,
             )
 
-        logger.info(
-            "Inspection saved successfully: %s",
-            inspection_id,
-        )
+        logger.info("Inspection saved successfully: %s", inspection_id)
+
+        # 2) Convert artifact paths to URLs in a COPY for the browser
+        frontend_result = json.loads(json.dumps(result, default=str))
+
+        for key, artifact_path in frontend_result.get("artifacts", {}).items():
+            try:
+                relative_path = Path(artifact_path).resolve().relative_to(
+                    OUTPUTS_DIR.resolve()
+                )
+                frontend_result["artifacts"][key] = (
+                    "/outputs/" + relative_path.as_posix()
+                )
+            except ValueError:
+                logger.warning(
+                    "Artifact is outside OUTPUTS_DIR: %s", artifact_path
+                )
 
         logger.info("Returning inspection results to frontend.")
 
         return json.dumps(
-            result,
+            frontend_result,
             ensure_ascii=False,
             default=str,
         )
 
+    except gr.Error:
+        raise
+
     except Exception as exc:
-
         logger.exception("Inspection failed.")
-
-        raise RuntimeError(
-            f"{type(exc).__name__}: {str(exc)}"
-        ) from exc
+        raise gr.Error(f"{type(exc).__name__}: {exc}") from exc
 
 # ============================================================
 # ROOT
