@@ -269,13 +269,13 @@
 <!-- type="module" is required for the ES-module Gradio client import. Every handler below is attached
      with addEventListener (no inline onclick attributes), so nothing depends on global functions. -->
 <script type="module">
-  import { Client, handle_file } from "https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js";
 
-  const API_ORIGIN = "https://keyanmajid-pipelineai.hf.space";
+  const API_ORIGIN = "http://localhost:8000";
+
   // Gradio endpoint (the Gradio function is named `analyze`), called through @gradio/client.
-  const GRADIO_ENDPOINT = "/analyze";
+  
   // Folder URL where FastAPI serves the "outputs" directory.
-  const ARTIFACT_BASE_URL = `${API_ORIGIN}/outputs/`;
+  const ANALYZE_URL = `${API_ORIGIN}/api/v1/model/analyze`;
   // report_routes.py: router prefix "/reports" + "/generate/{inspection_id}" (mounted under /api/v1)
   const REPORT_URL = `${API_ORIGIN}/api/v1/reports/generate`;
 
@@ -909,50 +909,25 @@ analyzeButton.addEventListener("click", async () => {
   if (!file) return;
 
   analyzeButton.disabled = true;
-  setBusyStatus(
-    statusBox,
-    "Connecting to the inspection backend..."
-  );
+  setBusyStatus(statusBox, "Uploading image and analyzing. Please wait...");
   output.classList.add("hidden");
 
   try {
-    const client = await getGradioClient();
+    const form = new FormData();
+    form.append("file", file);
 
-    setBusyStatus(
-      statusBox,
-      "Uploading image and analyzing. Please wait..."
-    );
+    const response = await fetch(ANALYZE_URL, { method: "POST", body: form });
+    if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
 
-    const response = await client.predict(
-      "/analyze",
-      {
-        image_file: handle_file(file)
-      }
-    );
-
-    console.log("Complete Gradio response:", response);
-    console.log("Gradio response data:", response.data);
-
-    const data = extractAnalysis(response.data);
-
-    if (!data) {
-      throw new Error(
-        "No inspection result was found. Check the browser console for the complete Gradio response."
-      );
-    }
-
+    const data = await response.json();
     renderResult(data);
 
     statusBox.className = "success";
     statusBox.textContent = "Analysis completed successfully.";
-
   } catch (error) {
     console.error("Analysis failed:", error);
-
     statusBox.className = "error";
-    statusBox.textContent =
-      "Analysis failed. " + errorText(error);
-
+    statusBox.textContent = "Analysis failed. " + errorText(error);
   } finally {
     analyzeButton.disabled = false;
   }
