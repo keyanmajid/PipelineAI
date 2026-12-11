@@ -267,14 +267,10 @@
 
 <script type="module">
 
-  // ---------- backend configuration (local FastAPI, no Gradio) ----------
+  // ---------- backend configuration (must stay at the top) ----------
   const API_ORIGIN = "http://localhost:8000";
-
-  // model_routes.py: router mounted under /api/v1 -> POST /api/v1/model/analyze
   const ANALYZE_URL = `${API_ORIGIN}/api/v1/model/analyze`;
-  // report_routes.py: prefix "/reports" + "/generate/{inspection_id}" mounted under /api/v1
   const REPORT_URL = `${API_ORIGIN}/api/v1/reports/generate`;
-  // main.py: app.mount("/outputs", StaticFiles(...)) -- keep the trailing slash
   const ARTIFACT_BASE_URL = `${API_ORIGIN}/outputs/`;
 
   const VERDICT_COLORS = { WITHIN: "#2fb344", BORDERLINE: "#ff9f0a", EXCEEDS: "#e5383b", UNKNOWN: "#98a2b3" };
@@ -330,12 +326,10 @@
   function fieldValue(id) {
     return document.getElementById(id).value.trim() || null;
   }
-
   function setBusyStatus(box, message) {
     box.className = "muted";
     box.replaceChildren(el("span", undefined, "spinner"), document.createTextNode(message));
   }
-
   function errorText(error) {
     if (!error) return "Unknown error.";
     if (typeof error === "string") return error;
@@ -344,10 +338,6 @@
   }
 
   // Builds a browser URL for an artifact path returned by the backend.
-  //   "/outputs/abc/overlay.png"      -> http://localhost:8000/outputs/abc/overlay.png
-  //   "C:\\...\\outputs\\abc\\o.png"  -> http://localhost:8000/outputs/abc/o.png
-  //   "overlay.png"                   -> http://localhost:8000/outputs/overlay.png
-  //   "http://..."                    -> used unchanged
   function artifactUrl(path) {
     const raw = String(path ?? "").trim().replace(/\\/g, "/");
     if (!raw) return ARTIFACT_BASE_URL;
@@ -466,40 +456,57 @@
     });
   }
 
-  function drawImageAndBoxes(imageUrl, defects) {
-    const image = new Image();
-    image.onload = () => {
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(image, 0, 0);
-      (Array.isArray(defects) ? defects : []).forEach((defect, index) => {
-        const b = defect.box || {};
-        if (![b.x1, b.y1, b.x2, b.y2].every(v => Number.isFinite(Number(v)))) return;
-        const color = VERDICT_COLORS[defect.verdict] || VERDICT_COLORS.UNKNOWN;
-        const x = Number(b.x1), y = Number(b.y1);
-        const w = Number(b.x2) - x, h = Number(b.y2) - y;
-        if (w <= 0 || h <= 0) return;
-        ctx.lineWidth = Math.max(2, image.naturalWidth / 700);
-        ctx.strokeStyle = color;
-        ctx.fillStyle = color;
-        ctx.strokeRect(x, y, w, h);
-        const sizeText = Number.isFinite(Number(defect.size_mm)) ? ` ${Number(defect.size_mm).toFixed(1)}mm` : "";
-        const label = `D${defect.id ?? index + 1} ${defect.class || "Candidate region"}${sizeText}`;
-        const fontSize = Math.max(14, image.naturalWidth / 90);
-        ctx.font = `bold ${fontSize}px Arial`;
-        const labelWidth = ctx.measureText(label).width + 12;
-        const labelHeight = fontSize + 10;
-        const labelY = Math.max(0, y - labelHeight);
-        ctx.fillRect(x, labelY, labelWidth, labelHeight);
-        ctx.fillStyle = "#20242a";
-        ctx.fillText(label, x + 6, labelY + fontSize + 1);
-      });
-    };
-    image.onerror = () => {
-      statusBox.textContent = "Analysis completed, but the uploaded image preview could not be drawn.";
-    };
-    image.src = imageUrl;
+  // ---------- image + boxes (promise-based, with server-copy fallback) ----------
+  function loadImage(url, cors = false) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      if (cors) img.crossOrigin = "anonymous";
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Could not decode " + url));
+      img.src = url;
+    });
+  }
+
+  async function drawImageAndBoxes(localUrl, serverPath, defects) {
+    let image = null;
+    try { image = await loadImage(localUrl); }
+    catch (e) {
+      console.warn(e);
+      if (serverPath) {
+        try { image = await loadImage(artifactUrl(serverPath), true); }
+        catch (e2) { console.warn(e2); }
+      }
+    }
+    if (!image) return false;
+
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0);
+
+    (Array.isArray(defects) ? defects : []).forEach((defect, index) => {
+      const b = defect.box || {};
+      if (![b.x1, b.y1, b.x2, b.y2].every(v => Number.isFinite(Number(v)))) return;
+      const color = VERDICT_COLORS[defect.verdict] || VERDICT_COLORS.UNKNOWN;
+      const x = Number(b.x1), y = Number(b.y1);
+      const w = Number(b.x2) - x, h = Number(b.y2) - y;
+      if (w <= 0 || h <= 0) return;
+      ctx.lineWidth = Math.max(2, image.naturalWidth / 700);
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.strokeRect(x, y, w, h);
+      const sizeText = Number.isFinite(Number(defect.size_mm)) ? ` ${Number(defect.size_mm).toFixed(1)}mm` : "";
+      const label = `D${defect.id ?? index + 1} ${defect.class || "Candidate region"}${sizeText}`;
+      const fontSize = Math.max(14, image.naturalWidth / 90);
+      ctx.font = `bold ${fontSize}px Arial`;
+      const labelWidth = ctx.measureText(label).width + 12;
+      const labelHeight = fontSize + 10;
+      const labelY = Math.max(0, y - labelHeight);
+      ctx.fillRect(x, labelY, labelWidth, labelHeight);
+      ctx.fillStyle = "#20242a";
+      ctx.fillText(label, x + 6, labelY + fontSize + 1);
+    });
+    return true;
   }
 
   function renderWarnings(data) {
@@ -548,8 +555,8 @@
     });
   }
 
-  function renderResult(data) {
-    output.classList.remove("hidden");
+  // Fills every text/table section. (No image, artifacts or button handling here.)
+  function renderDetails(data) {
     const summary = data.summary || {};
     const settings = data.patch_settings || {};
     const roi = data.roi || {};
@@ -610,15 +617,36 @@
     setText("borderline", summary.borderline);
     setText("within", summary.within);
     setText("unknown", summary.unknown);
+  }
 
-    renderArtifacts(data.artifacts);
-    document.getElementById("rawJson").textContent = JSON.stringify(data, null, 2);
+  // Each section fails independently so one error can never blank the others.
+  async function renderResult(data) {
+    output.classList.remove("hidden");
     lastResult = data;
-    document.getElementById("reportPrintButton").disabled = false;
-    document.getElementById("serverReportButton").disabled = false;
-    document.getElementById("reportDownloadButton").disabled = false;
+    const problems = [];
 
-    if (selectedImageUrl) drawImageAndBoxes(selectedImageUrl, data.defects);
+    // 1. Image first.
+    let drawn = true;
+    if (selectedImageUrl) {
+      try { drawn = await drawImageAndBoxes(selectedImageUrl, data.original_image_path, data.defects); }
+      catch (e) { console.error(e); drawn = false; }
+    }
+
+    // 2. Everything else.
+    const steps = [
+      ["details", () => renderDetails(data)],
+      ["artifacts", () => renderArtifacts(data.artifacts)],
+      ["raw json", () => { document.getElementById("rawJson").textContent = JSON.stringify(data, null, 2); }],
+    ];
+    for (const [name, fn] of steps) {
+      try { fn(); }
+      catch (e) { console.error(`Render step "${name}" failed:`, e); problems.push(`${name}: ${e.message}`); }
+    }
+
+    ["reportPrintButton", "serverReportButton", "reportDownloadButton"]
+      .forEach(id => { document.getElementById(id).disabled = false; });
+
+    return { drawn, problems };
   }
 
   // ---------- report ----------
@@ -851,7 +879,7 @@ ${overlayHtml}
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
-  // ---------- analyze (plain fetch to the FastAPI backend) ----------
+  // ---------- analyze ----------
   analyzeButton.addEventListener("click", async () => {
     const file = fileInput.files[0];
     if (!file) return;
@@ -862,7 +890,7 @@ ${overlayHtml}
 
     try {
       const form = new FormData();
-      form.append("file", file); // must match the UploadFile parameter name in /model/analyze
+      form.append("file", file);
 
       let response;
       try {
@@ -873,10 +901,18 @@ ${overlayHtml}
       if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
 
       const data = await response.json();
-      renderResult(data);
+      const { drawn, problems } = await renderResult(data);
 
-      statusBox.className = "success";
-      statusBox.textContent = "Analysis completed successfully.";
+      if (!drawn) {
+        statusBox.className = "error";
+        statusBox.textContent = "Analysis completed, but the image could not be previewed in the browser (try PNG or JPEG).";
+      } else if (problems.length) {
+        statusBox.className = "error";
+        statusBox.textContent = "Analysis completed, but some sections failed to render: " + problems.join("; ");
+      } else {
+        statusBox.className = "success";
+        statusBox.textContent = "Analysis completed successfully.";
+      }
     } catch (error) {
       console.error("Analysis failed:", error);
       statusBox.className = "error";
