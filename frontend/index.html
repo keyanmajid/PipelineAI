@@ -59,7 +59,6 @@
     .report-form input { width: 100%; padding: 9px; border: 1px solid #d0d5dd; border-radius: 5px; font-size: 13px; font-family: inherit; }
     .report-form input.invalid { border-color: #b42318; background: #fef3f2; }
     pre.json { background: #17191d; color: #e6e8eb; padding: 14px; border-radius: 6px; overflow: auto; font-size: 12px; max-height: 360px; }
-    /* loading spinner shown next to the status text while the backend works */
     .spinner { display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border: 2px solid #d0d5dd; border-top-color: #a92532; border-radius: 50%; animation: spin 0.8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @media (max-width: 760px) {
@@ -266,18 +265,17 @@
   </div>
 </div>
 
-<!-- type="module" is required for the ES-module Gradio client import. Every handler below is attached
-     with addEventListener (no inline onclick attributes), so nothing depends on global functions. -->
 <script type="module">
 
+  // ---------- backend configuration (local FastAPI, no Gradio) ----------
   const API_ORIGIN = "http://localhost:8000";
 
-  // Gradio endpoint (the Gradio function is named `analyze`), called through @gradio/client.
-  
-  // Folder URL where FastAPI serves the "outputs" directory.
+  // model_routes.py: router mounted under /api/v1 -> POST /api/v1/model/analyze
   const ANALYZE_URL = `${API_ORIGIN}/api/v1/model/analyze`;
-  // report_routes.py: router prefix "/reports" + "/generate/{inspection_id}" (mounted under /api/v1)
+  // report_routes.py: prefix "/reports" + "/generate/{inspection_id}" mounted under /api/v1
   const REPORT_URL = `${API_ORIGIN}/api/v1/reports/generate`;
+  // main.py: app.mount("/outputs", StaticFiles(...)) -- keep the trailing slash
+  const ARTIFACT_BASE_URL = `${API_ORIGIN}/outputs/`;
 
   const VERDICT_COLORS = { WITHIN: "#2fb344", BORDERLINE: "#ff9f0a", EXCEEDS: "#e5383b", UNKNOWN: "#98a2b3" };
 
@@ -289,7 +287,6 @@
   const ctx = canvas.getContext("2d");
   let selectedImageUrl = null;
   let lastResult = null;
-  let gradioClientPromise = null;
 
   fileInput.addEventListener("change", () => {
     const file = fileInput.files[0];
@@ -334,13 +331,11 @@
     return document.getElementById(id).value.trim() || null;
   }
 
-  // Shows a status line with an animated spinner (used while the backend is working).
   function setBusyStatus(box, message) {
     box.className = "muted";
     box.replaceChildren(el("span", undefined, "spinner"), document.createTextNode(message));
   }
 
-  // Turns whatever was thrown (Error, Gradio status object, string) into readable text.
   function errorText(error) {
     if (!error) return "Unknown error.";
     if (typeof error === "string") return error;
@@ -348,17 +343,17 @@
     try { return JSON.stringify(error, null, 2); } catch { return String(error); }
   }
 
-  // Builds a browser URL for an artifact path returned by the backend. Nested folders are preserved:
-  //   "/outputs/abc/overlay.png"      -> https://<space>/outputs/abc/overlay.png
-  //   "/app/outputs/abc/overlay.png"  -> https://<space>/outputs/abc/overlay.png  (server path prefix stripped)
-  //   "overlay.png"                   -> https://<space>/outputs/overlay.png
-  //   "https://..."                   -> used unchanged
+  // Builds a browser URL for an artifact path returned by the backend.
+  //   "/outputs/abc/overlay.png"      -> http://localhost:8000/outputs/abc/overlay.png
+  //   "C:\\...\\outputs\\abc\\o.png"  -> http://localhost:8000/outputs/abc/o.png
+  //   "overlay.png"                   -> http://localhost:8000/outputs/overlay.png
+  //   "http://..."                    -> used unchanged
   function artifactUrl(path) {
     const raw = String(path ?? "").trim().replace(/\\/g, "/");
     if (!raw) return ARTIFACT_BASE_URL;
     if (/^https?:\/\//i.test(raw)) return raw;
     const encode = rel => rel.split("/").filter(Boolean).map(encodeURIComponent).join("/");
-    const marker = raw.indexOf("outputs/");
+    const marker = raw.lastIndexOf("outputs/");
     if (marker !== -1) return ARTIFACT_BASE_URL + encode(raw.slice(marker + "outputs/".length));
     if (raw.startsWith("/")) return API_ORIGIN + "/" + encode(raw);
     return ARTIFACT_BASE_URL + encode(raw);
@@ -367,7 +362,7 @@
     return String(path ?? "").split(/[\\/]/).filter(Boolean).pop() || "file";
   }
 
-  // ---------- existing renderers ----------
+  // ---------- renderers ----------
   function renderProbabilityBars(probabilities) {
     const container = document.getElementById("probabilityBars");
     container.replaceChildren();
@@ -396,7 +391,11 @@
     });
   }
 
-  // ---------- candidate regions (all measurement fields) ----------
+  function boxText(box, keys) {
+    if (!box || !keys.every(k => box[k] !== undefined)) return "—";
+    return keys.map(k => box[k]).join(", ");
+  }
+
   const DEFECT_COLUMNS = [
     ["#", (d, i) => d.id ?? i + 1],
     ["Class", d => d.class || "Unknown"],
@@ -421,11 +420,6 @@
     ["Padded box (x1,y1,x2,y2)", d => boxText(d.box, ["x1", "y1", "x2", "y2"])],
     ["Raw box (x1,y1,x2,y2)", d => boxText(d.box, ["rx1", "ry1", "rx2", "ry2"])],
   ];
-
-  function boxText(box, keys) {
-    if (!box || !keys.every(k => box[k] !== undefined)) return "—";
-    return keys.map(k => box[k]).join(", ");
-  }
 
   function renderDefects(defects) {
     const head = document.getElementById("defectHead");
@@ -472,7 +466,6 @@
     });
   }
 
-  // ---------- canvas ----------
   function drawImageAndBoxes(imageUrl, defects) {
     const image = new Image();
     image.onload = () => {
@@ -509,7 +502,6 @@
     image.src = imageUrl;
   }
 
-  // ---------- warnings and artifacts ----------
   function renderWarnings(data) {
     const list = document.getElementById("warningList");
     list.replaceChildren();
@@ -542,8 +534,7 @@
         img.alt = name;
         img.loading = "lazy";
         img.onerror = () => {
-          const msg = el("p", `Could not load this image from ${url}`, "muted");
-          img.replaceWith(msg);
+          img.replaceWith(el("p", `Could not load this image from ${url}`, "muted"));
         };
         wrap.appendChild(img);
         wrap.appendChild(el("br"));
@@ -557,7 +548,6 @@
     });
   }
 
-  // ---------- main renderer ----------
   function renderResult(data) {
     output.classList.remove("hidden");
     const summary = data.summary || {};
@@ -567,7 +557,6 @@
     const scale = data.scale || {};
     const ms = data.measurement_settings || {};
 
-    // result
     setText("prediction", data.prediction);
     setText("confidence", percent(data.confidence));
     setText("voteRatio", percent(data.patch_vote_ratio));
@@ -580,7 +569,6 @@
 
     renderWarnings(data);
 
-    // patches
     setText("totalPatches", settings.total_possible_patches ?? summary.total_possible_patches);
     setText("classifiedPatches", settings.classified_patches ?? summary.classified_patches);
     setText("skippedPatches", settings.skipped_patches ?? summary.skipped_patches);
@@ -592,11 +580,9 @@
     renderProbabilityBars(data.mean_probabilities || summary.mean_probabilities);
     renderPatchCounts(data.patch_class_counts || summary.class_counts);
 
-    // regions
     renderDefects(data.defects);
     renderSpacing(data.defects);
 
-    // scale + measurement settings
     setText("scaleValue", scale.mm_per_pixel !== undefined ? Number(scale.mm_per_pixel).toFixed(4) : "—");
     setText("scaleSource", scale.source);
     setText("scaleEstimate", scale.is_estimate === undefined ? "—" : (scale.is_estimate ? "Yes — not calibrated" : "No — calibrated"));
@@ -608,7 +594,6 @@
     setText("mCirc", ms.circumference_mm ?? "Not set");
     fillKeyValueRows("limitRows", ms.acceptance_limits_mm, v => Number(v) === 0 ? "0 (not allowed)" : v);
 
-    // roi + region settings
     setText("roiMode", roi.mode);
     setText("roiOrientation", roi.orientation);
     setText("roiCoverage", roi.coverage_percent !== undefined ? `${Number(roi.coverage_percent).toFixed(1)}%` : "—");
@@ -620,7 +605,6 @@
     setText("gateVetoed", summary.gate_vetoed_patches);
     fillKeyValueRows("darkGateRows", region.dark_gate);
 
-    // verdict summary
     setText("totalRegions", summary.total_regions);
     setText("exceeds", summary.exceeds);
     setText("borderline", summary.borderline);
@@ -642,7 +626,6 @@
     return String(value ?? "—").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
-  // Collects every report form field in the shape the FastAPI ReportMetadata model expects.
   function getReportMetadata() {
     return {
       project_name: fieldValue("rpProject"),
@@ -784,19 +767,16 @@ ${overlayHtml}
   document.getElementById("serverReportButton").addEventListener("click", async () => {
     if (!lastResult) return;
     const btn = document.getElementById("serverReportButton");
-    // Shadow the global status box so messages show right under the report buttons.
-    const statusBox = document.getElementById("reportStatus");
+    const reportStatus = document.getElementById("reportStatus");
     const metadata = getReportMetadata();
-    console.log("Generate PDF clicked", { inspection_id: lastResult.inspection_id, metadata });
 
-    // Highlight required fields that are empty.
     const required = [["rpProject", "project_name"], ["rpPipeline", "pipeline_id"], ["rpJoint", "weld_joint_id"]];
     required.forEach(([id, key]) =>
       document.getElementById(id).classList.toggle("invalid", !metadata[key])
     );
 
     btn.disabled = true;
-    setBusyStatus(statusBox, "Generating PDF report...");
+    setBusyStatus(reportStatus, "Generating PDF report...");
     try {
       const inspectionId = lastResult.inspection_id || lastResult.id;
       if (!inspectionId) {
@@ -806,7 +786,6 @@ ${overlayHtml}
         throw new Error("Project name, Pipeline ID and Weld joint ID are required.");
       }
 
-      // 1) Ask the backend to build the PDF.
       let response;
       try {
         response = await fetch(`${REPORT_URL}/${encodeURIComponent(inspectionId)}`, {
@@ -815,7 +794,7 @@ ${overlayHtml}
           body: JSON.stringify(metadata),
         });
       } catch (networkError) {
-        throw new Error(`Could not reach the report service at ${API_ORIGIN}. The Space may be asleep or restarting, or the browser blocked the request (CORS). Open the browser console for details.`);
+        throw new Error(`Could not reach the backend at ${API_ORIGIN}. Make sure uvicorn is running and this page is opened from an origin allowed by CORS.`);
       }
       if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
       const json = await response.json();
@@ -823,7 +802,6 @@ ${overlayHtml}
         throw new Error("The report API did not return a download_url. Response: " + JSON.stringify(json));
       }
 
-      // 2) Fetch the PDF as a blob so the download works cross-origin.
       const downloadUrl = /^https?:\/\//i.test(json.download_url) ? json.download_url : API_ORIGIN + json.download_url;
       const pdfResponse = await fetch(downloadUrl);
       if (!pdfResponse.ok) throw new Error(`PDF download failed: ${pdfResponse.status} ${await pdfResponse.text()}`);
@@ -831,17 +809,17 @@ ${overlayHtml}
 
       const a = document.createElement("a");
       a.href = blobUrl;
-      a.download = `${json.report_id}.pdf`;
+      a.download = `${json.report_id || "pipelineai_report"}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
 
-      statusBox.className = "success";
-      statusBox.textContent = `PDF report generated (${json.report_id}).`;
+      reportStatus.className = "success";
+      reportStatus.textContent = `PDF report generated (${json.report_id}).`;
     } catch (error) {
-      statusBox.className = "error";
-      statusBox.textContent = "Report generation failed. " + errorText(error);
+      reportStatus.className = "error";
+      reportStatus.textContent = "Report generation failed. " + errorText(error);
     } finally {
       btn.disabled = false;
     }
@@ -873,66 +851,40 @@ ${overlayHtml}
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
-  // ---------- Gradio connection ----------
-  // One shared client; if connecting fails, the cached promise is dropped so the next click retries.
-  function getGradioClient() {
-    if (!gradioClientPromise) {
-      gradioClientPromise = Client.connect(API_ORIGIN).catch(err => {
-        gradioClientPromise = null;
-        throw err;
-      });
-    }
-    return gradioClientPromise;
-  }
+  // ---------- analyze (plain fetch to the FastAPI backend) ----------
+  analyzeButton.addEventListener("click", async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
 
-  // The Gradio client resolves with { data: [...] }, one entry per output component of `analyze`.
-  // This looks through those entries (parsing JSON strings if needed) for the object that holds the
-  // inspection result, i.e. the one with the keys this dashboard already reads (defects / prediction / summary).
-  function extractAnalysis(outputs) {
-    const items = Array.isArray(outputs) ? outputs : [outputs];
-    for (let item of items) {
-      if (typeof item === "string") {
-        try { item = JSON.parse(item); } catch { continue; }
+    analyzeButton.disabled = true;
+    setBusyStatus(statusBox, "Uploading image and analyzing. Please wait...");
+    output.classList.add("hidden");
+
+    try {
+      const form = new FormData();
+      form.append("file", file); // must match the UploadFile parameter name in /model/analyze
+
+      let response;
+      try {
+        response = await fetch(ANALYZE_URL, { method: "POST", body: form });
+      } catch (networkError) {
+        throw new Error(`Could not reach the backend at ${API_ORIGIN}. Make sure uvicorn is running and this page is served from an allowed origin (e.g. http://localhost:5173), not file://.`);
       }
-      if (item && typeof item === "object" && !Array.isArray(item) &&
-          ("defects" in item || "prediction" in item || "summary" in item)) {
-        return item;
-      }
+      if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
+
+      const data = await response.json();
+      renderResult(data);
+
+      statusBox.className = "success";
+      statusBox.textContent = "Analysis completed successfully.";
+    } catch (error) {
+      console.error("Analysis failed:", error);
+      statusBox.className = "error";
+      statusBox.textContent = "Analysis failed. " + errorText(error);
+    } finally {
+      analyzeButton.disabled = false;
     }
-    return null;
-  }
-
- 
-// ---------- analyze ----------
-analyzeButton.addEventListener("click", async () => {
-  const file = fileInput.files[0];
-  if (!file) return;
-
-  analyzeButton.disabled = true;
-  setBusyStatus(statusBox, "Uploading image and analyzing. Please wait...");
-  output.classList.add("hidden");
-
-  try {
-    const form = new FormData();
-    form.append("file", file);
-
-    const response = await fetch(ANALYZE_URL, { method: "POST", body: form });
-    if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
-
-    const data = await response.json();
-    renderResult(data);
-
-    statusBox.className = "success";
-    statusBox.textContent = "Analysis completed successfully.";
-  } catch (error) {
-    console.error("Analysis failed:", error);
-    statusBox.className = "error";
-    statusBox.textContent = "Analysis failed. " + errorText(error);
-  } finally {
-    analyzeButton.disabled = false;
-  }
-});
-
+  });
 </script>
 </body>
 </html>
